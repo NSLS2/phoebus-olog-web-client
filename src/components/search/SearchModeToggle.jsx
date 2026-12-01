@@ -8,7 +8,9 @@ export const SearchModeToggle = ({ mode, onChange }) => (
     exclusive
     aria-label="search mode"
     onChange={(_, newMode) => {
-      if (newMode !== null) {onChange(newMode);}
+      if (newMode !== null) {
+        onChange(newMode);
+      }
     }}
     sx={{
       "& .MuiToggleButton-root": {
