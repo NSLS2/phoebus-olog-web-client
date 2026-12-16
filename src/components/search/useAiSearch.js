@@ -31,6 +31,13 @@ export const aiErrorMessage = (error, subject) => {
       return `You are not allowed to use ${subject}`;
     case 404:
       return `${subject} is not available on this log service`;
+    case 429: {
+      const seconds = error.retryAfterSeconds;
+      const wait = seconds
+        ? `${seconds} second${seconds === 1 ? "" : "s"}`
+        : "a minute";
+      return `Too many ${subject} requests: try again in ${wait}`;
+    }
     default:
       return `${subject} failed: the AI service returned an error`;
   }

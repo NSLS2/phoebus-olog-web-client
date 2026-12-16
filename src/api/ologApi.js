@@ -34,6 +34,22 @@ const AI_ANALYSIS_TIMEOUT_MS = 120_000;
 // analysis switch), so that coming back does not repeat the LLM calls.
 const AI_CACHE_SECONDS = 300;
 
+// The service limits AI requests per user and answers 429 with a Retry-After
+// header (seconds). Keep it with the error, so the user can be told how long
+// to wait. The header cannot be read cross-origin unless the service exposes
+// it; the error is then left as it is.
+const withRetryAfter = (error, meta) => {
+  const seconds = Number.parseInt(
+    meta?.response?.headers?.get("Retry-After") ?? "",
+    10
+  );
+  // the status of the response itself: with a body that is not JSON the error
+  // has status "PARSING_ERROR" instead
+  return meta?.response?.status === 429 && seconds > 0
+    ? { ...error, retryAfterSeconds: seconds }
+    : error;
+};
+
 const ologApi = createApi({
   reducerPath: "ologApi",
   baseQuery: fetchBaseQuery({
@@ -110,6 +126,7 @@ const ologApi = createApi({
           desc: desc ?? null
         }
       }),
+      transformErrorResponse: withRetryAfter,
       keepUnusedDataFor: AI_CACHE_SECONDS
     }),
     // A query, not a mutation: the answer belongs to one question and one
@@ -121,6 +138,7 @@ const ologApi = createApi({
         timeout: AI_ANALYSIS_TIMEOUT_MS,
         body: { query, hits }
       }),
+      transformErrorResponse: withRetryAfter,
       keepUnusedDataFor: AI_CACHE_SECONDS
     }),
     getTags: builder.query({

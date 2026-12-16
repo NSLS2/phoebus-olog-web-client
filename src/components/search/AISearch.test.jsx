@@ -45,6 +45,11 @@ const analyzeOk = (body) =>
     hits: body.hits
   });
 const serverError = () => new HttpResponse(null, { status: 500 });
+const tooManyRequests = (retryAfter) =>
+  new HttpResponse(null, {
+    status: 429,
+    headers: retryAfter ? { "Retry-After": retryAfter } : {}
+  });
 
 /** Mocks the two AI endpoints and records the request bodies they receive. */
 const mockAi = ({ search = searchOk, analyze = analyzeOk } = {}) => {
@@ -272,6 +277,57 @@ describe("AI search", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
+  test("over the rate limit, says how long to wait and can be tried again", async () => {
+    mockAi({
+      search: (body, attempt) =>
+        attempt === 1 ? tooManyRequests("42") : searchOk(body)
+    });
+    renderApp(`${AI}&aiQuery=alarm`);
+
+    await screen.findByText(
+      "Too many AI search requests: try again in 42 seconds"
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await screen.findByText(/Fill pattern alarm/);
+    expect(screen.queryByText(/Too many AI search requests/)).toBeNull();
+  });
+
+  test("over the rate limit with an answer that is not JSON, still says how long to wait", async () => {
+    mockAi({
+      search: () =>
+        new HttpResponse("<html>Too Many Requests</html>", {
+          status: 429,
+          headers: { "Retry-After": "7", "Content-Type": "text/html" }
+        })
+    });
+    renderApp(`${AI}&aiQuery=alarm`);
+
+    await screen.findByText(
+      "Too many AI search requests: try again in 7 seconds"
+    );
+  });
+
+  test("over the rate limit with no time given, says to wait a minute", async () => {
+    mockAi({ search: () => tooManyRequests() });
+    renderApp(`${AI}&aiQuery=alarm`);
+
+    await screen.findByText(
+      "Too many AI search requests: try again in a minute"
+    );
+  });
+
+  test("an analysis over the rate limit keeps the results and says how long to wait", async () => {
+    mockAi({ analyze: () => tooManyRequests("5") });
+    renderApp(`${AI_WITH_ANALYSIS}&aiQuery=alarm`);
+
+    await screen.findByText(
+      "Too many AI analysis requests: try again in 5 seconds"
+    );
+
+    expect(screen.getByText(/Fill pattern alarm/)).toBeTruthy();
+  });
+
   test("a failed analysis keeps the results and can be tried again", async () => {
     const calls = mockAi({
       analyze: (body, attempt) =>
@@ -474,6 +530,8 @@ describe("aiErrorMessage", () => {
     [{ status: 401 }, /Sign in/],
     [{ status: 403 }, /not allowed/],
     [{ status: "PARSING_ERROR", originalStatus: 404 }, /not available/],
+    [{ status: 429, retryAfterSeconds: 1 }, /try again in 1 second$/],
+    [{ status: 429 }, /try again in a minute$/],
     [{ status: 502 }, /returned an error/]
   ])("%o", (error, expected) => {
     expect(aiErrorMessage(error, "AI search")).toMatch(expected);
